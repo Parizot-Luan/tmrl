@@ -54,15 +54,16 @@ def session_first_episode(train_ep, session):
     return int(rows.index[0]) + 1
 
 
-def add_event_markers(ax, train_ep, events, fontsize=6.5, max_rows=3):
-    """Lignes verticales + etiquettes horizontales lisibles aux changements importants.
+def add_event_markers(ax, train_ep, events, fontsize=6.5, max_bands=4):
+    """Lignes verticales + etiquettes VERTICALES sous le graphique.
 
-    A appeler APRES tight_layout(). Chaque etiquette est posee a l'HORIZONTALE,
-    juste a cote de sa ligne pointillee (jamais dessus), avec un fond blanc
-    semi-transparent qui la rend lisible meme au-dessus des courbes. La largeur
-    reelle (en pixels) de chaque texte est mesuree via le renderer, puis les
-    etiquettes sont reparties automatiquement sur plusieurs rangees (de haut en
-    bas) sans jamais se chevaucher.
+    A appeler APRES tight_layout(). Chaque etiquette est ecrite verticalement
+    (rotation 90) SOUS l'axe X, alignee sur sa ligne pointillee, comme une
+    legende d'axe. La position est corrigee par mesure reelle du rendu (le
+    texte ne peut donc ni remonter dans le graphique, ni toucher les
+    graduations, ni etre coupe) ; les etiquettes trop proches sont decalees
+    dans des bandes horizontales sans chevauchement, et la marge basse est
+    agrandie automatiquement. Fonctionne a l'identique pour le PDF et le PNG.
     """
     if not events:
         return 0
@@ -78,87 +79,131 @@ def add_event_markers(ax, train_ep, events, fontsize=6.5, max_rows=3):
     items.sort()
 
     fig = ax.figure
-    fig.canvas.draw()  # necessaire pour mesurer le texte rendu
+    from matplotlib.font_manager import FontProperties
+    prop = FontProperties(size=fontsize)
+
+    # 1) estimation de la longueur des textes (pour reserver la marge basse)
+    est = [renderer_measure(fig, ax, lab, prop) for _, lab in items]  # (w_px, h_px) verticaux
+    max_len_est = max(h for _, h in est)  # texte vertical : longueur = hauteur de la boite
+
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    ax_bb = ax.get_window_extent(renderer)
+    ax_y0_px = ax_bb.y0
+    y_ref_px = axis_bottom_refs_px(ax, renderer)
+    dist_ticks = max(ax_y0_px - y_ref_px, 0.0)          # axe -> bas des graduations/label
+
+    # 2) reserve la place de la bande sous le graphique (agrandit la figure si besoin)
+    #    important : desactive le moteur de layout (tight_layout) qui sinon recalcule
+    #    les marges a chaque draw et ecraserait subplots_adjust
+    try:
+        if fig.get_layout_engine() is not None:
+            fig.set_layout_engine("none")
+    except AttributeError:
+        pass
+    needed_px = dist_ticks + 5.0 + max_len_est * 1.15 + 10.0
+    fig_h_px = fig.get_figheight() * fig.dpi
+    need_frac = needed_px / fig_h_px
+    if need_frac > 0.40:  # on agrandit la figure plutot que d'ecraser le graphique
+        extra_in = (need_frac - 0.40) * fig.get_figheight()
+        fig.set_figheight(fig.get_figheight() + extra_in)
+        need_frac = 0.40
+    fig.subplots_adjust(bottom=min(need_frac, 0.42))
+    fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     ax_bb = ax.get_window_extent(renderer)
     ax_w_px = max(ax_bb.width, 1.0)
     ax_h_px = max(ax_bb.height, 1.0)
+    y_ref_px = axis_bottom_refs_px(ax, renderer)
+    y_target_px = y_ref_px - 5.0                        # haut voulu des etiquettes
 
     xmin, xmax = ax.get_xlim()
     span = max(xmax - xmin, 1e-9)
 
-    from matplotlib.font_manager import FontProperties
-    prop = FontProperties(size=fontsize)
-
-    pad_px = fontsize * 0.28 * fig.dpi / 72.0  # bord du fond blanc autour du texte
-    gap_px = pad_px + 3.0                      # espace entre la ligne pointillee et le texte
-    inter_px = 6.0                             # espace minimum entre deux etiquettes d'une rangee
-
-    # 1) mesure pixel reelle de chaque label + position horizontale cible
-    boxes = []  # [ep, label, left_px, right_px, ha]
+    # 3) placement brut (bande 0), puis mesure reelle de chaque boite rendue
+    step_px = max(w for w, _ in est) + 7.0              # decalage horizontal entre bandes
+    step_frac = step_px / ax_w_px
+    texts = []
     for ep, label in items:
-        w, h, _ = renderer.get_text_width_height_descent(label, prop, False)
-        w += 2 * pad_px
-        xf_px = (ep - xmin) / span * ax_w_px
-        ha = "left"
-        left = xf_px + gap_px
-        if left + w > ax_w_px - 2.0:  # trop pres du bord droit : on bascule a gauche de la ligne
-            ha = "right"
-            left = xf_px - gap_px - w
-        boxes.append([ep, label, left, left + w, ha])
-
-    # 2) repartition en rangees sans aucun chevauchement (intervalles en px)
-    text_h = renderer.get_text_width_height_descent("Ag", prop, False)[1]
-    row_step = text_h + 2 * pad_px + 4.0
-    row_boxes = [[] for _ in range(max_rows)]
-    placed = 0
-    placed_texts = []
-    for ep, label, left, right, ha in boxes:
-        row = None
-        for r in range(max_rows):
-            if all(right <= b0 - inter_px or left >= b1 + inter_px for b0, b1 in row_boxes[r]):
-                row = r
-                break
-        if row is None:
-            # tres dense : on choisit la rangee avec le plus d'espace libre a cet endroit
-            def free_space(r):
-                if not row_boxes[r]:
-                    return ax_w_px
-                gaps = []
-                prev = 0.0
-                for b0, b1 in sorted(row_boxes[r]):
-                    gaps.append(b0 - prev)
-                    prev = b1
-                gaps.append(ax_w_px - prev)
-                return max(gaps)
-            row = max(range(max_rows), key=free_space)
-        row_boxes[row].append((left, right))
-
-        # 3) trace : ligne + etiquette (coordonnees converties en fractions d'axes).
-        #    Attention : avec ha="right", le texte est ancre par son bord DROIT.
-        ax.axvline(ep, color="#7A7A7A", linestyle=":", linewidth=0.9, zorder=1)
-        y_frac = 1.0 - (3.0 + row * row_step) / ax_h_px
-        anchor_x = (right if ha == "right" else left) / ax_w_px
-        t = ax.text(anchor_x, y_frac, label, transform=ax.transAxes, fontsize=fontsize,
-                    color="#303030", ha=ha, va="top", zorder=6, clip_on=False,
-                    bbox=dict(boxstyle="round,pad=0.25", facecolor="white",
-                              edgecolor="#9A9A9A", linewidth=0.4, alpha=0.92))
-        placed_texts.append(t)
-        placed += 1
-
-    # 4) auto-controle : verifie sur le rendu final qu'aucune etiquette n'en chevauche une autre
+        xf_frac = (ep - xmin) / span
+        t = ax.text(xf_frac, -0.02, label, transform=ax.transAxes, rotation=90,
+                    fontsize=fontsize, color="#303030", ha="center", va="top",
+                    zorder=6, clip_on=False)
+        texts.append((ep, label, xf_frac, t))
     fig.canvas.draw()
-    for i in range(len(placed_texts)):
-        for j in range(i + 1, len(placed_texts)):
-            b1 = placed_texts[i].get_window_extent(renderer)
-            b2 = placed_texts[j].get_window_extent(renderer)
-            m = pad_px
-            if (b1.x0 - m < b2.x1 + m and b2.x0 - m < b1.x1 + m and
-                    b1.y0 - m < b2.y1 + m and b2.y0 - m < b1.y1 + m):
-                print(f"[Warn] etiquettes d'evenements qui se chevauchent: "
-                      f"'{placed_texts[i].get_text()}' / '{placed_texts[j].get_text()}'")
-    return placed
+    renderer = fig.canvas.get_renderer()
+    sizes = [t.get_window_extent(renderer) for _, _, _, t in texts]
 
+    # 4) repartition en bandes sans chevauchement (largeurs reelles mesurees)
+    band_used = [[] for _ in range(max_bands)]
+    for (ep, label, xf_frac, t), bb in zip(texts, sizes):
+        half = bb.width / 2.0
+        xc = xf_frac * ax_w_px
+        b = None
+        for k in range(max_bands):
+            x0 = xc + k * step_px - half
+            x1 = xc + k * step_px + half
+            if all(x1 <= u0 - 5.0 or x0 >= u1 + 5.0 for u0, u1 in band_used[k]):
+                b = k
+                break
+        if b is None:
+            b = max_bands - 1
+        band_used[b].append((xc + b * step_px - half, xc + b * step_px + half))
+        t.set_position((xf_frac + b * step_frac, t.get_position()[1]))
+
+    # 5) correction exacte : le HAUT de chaque etiquette a y_target_px (sous les graduations)
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    for _, _, _, t in texts:
+        bb = t.get_window_extent(renderer)
+        delta_frac = (bb.y1 - y_target_px) / ax_h_px
+        px, py = t.get_position()
+        t.set_position((px, py - delta_frac))
+
+    # 6) auto-controle final : pas de coupe, pas de collision entre etiquettes
+    #    ni avec les graduations / label de l'axe
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    refs = [r for r in ax.get_xticklabels() + [ax.xaxis.label] if r.get_text()]
+    ref_bbs = [r.get_window_extent(renderer) for r in refs]
+    bbs = [t.get_window_extent(renderer) for _, _, _, t in texts]
+    for (ep, label, _, t), bb in zip(texts, bbs):
+        if bb.y0 < 0:
+            print(f"[Warn] etiquette d'evenement coupee par le bord de la figure: '{label}'")
+        for rb, r in zip(ref_bbs, refs):
+            if bb.overlaps(rb):
+                print(f"[Warn] etiquette '{label}' chevauche '{r.get_text()}'")
+    for i in range(len(bbs)):
+        for j in range(i + 1, len(bbs)):
+            if bbs[i].overlaps(bbs[j]):
+                print(f"[Warn] etiquettes d'evenements qui se chevauchent: "
+                      f"'{texts[i][1]}' / '{texts[j][1]}'")
+    return len(items)
+
+
+def renderer_measure(fig, ax, label, prop):
+    """Mesure (largeur, hauteur) en px d'un label vertical, via un texte temporaire."""
+    t = ax.text(0.5, 0.5, label, rotation=90, fontsize=prop.get_size(),
+                transform=ax.transAxes, alpha=0.0)
+    fig.canvas.draw()
+    bb = t.get_window_extent(fig.canvas.get_renderer())
+    t.remove()
+    return bb.width, bb.height
+
+
+def axis_bottom_refs_px(ax, renderer):
+    """Y (px) du bas des graduations X et du label de l'axe (le plus bas des deux)."""
+    y_ref = None
+    for t in ax.get_xticklabels():
+        bb = t.get_window_extent(renderer)
+        if bb.width > 0 or bb.height > 0:
+            y_ref = bb.y0 if y_ref is None else min(y_ref, bb.y0)
+    if ax.xaxis.label.get_text():
+        bb = ax.xaxis.label.get_window_extent(renderer)
+        y_ref = bb.y0 if y_ref is None else min(y_ref, bb.y0)
+    if y_ref is None:
+        y_ref = ax.get_window_extent(renderer).y0
+    return y_ref
 
 def load_episodes(ep_path, run_name=None, speed_scale=3.6):
     if not os.path.exists(ep_path):
@@ -307,7 +352,7 @@ def plot_learning_curves(episodes, tag, title, out_dir, events=None):
     prog_roll = train_ep["final_progress"].rolling(window=50, min_periods=1).mean() * 100.0
     ret_roll = train_ep["total_reward"].rolling(window=50, min_periods=1).mean()
 
-    fig, ax_prog = plt.subplots(figsize=(8.6, 4.2))
+    fig, ax_prog = plt.subplots(figsize=(8.6, 5.2 if events else 4.2))
 
     # Axe gauche : progression finale (%)
     color_prog = "#2E8B57"
@@ -350,7 +395,7 @@ def plot_lap_times(episodes, tag, title, out_dir, events=None):
     fin["rolling_med"] = fin["lap_time_s"].rolling(window=20, min_periods=1).median()
     under_100 = fin[fin["lap_time_s"] <= 100.0]["lap_time_s"]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.5, 4.0))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.5, 5.0 if events else 4.0))
 
     ax1.scatter(fin["ep_idx"], fin["lap_time_s"], color="#6495ED", alpha=0.35, s=14, label="Completed laps")
     ax1.plot(fin["ep_idx"], fin["rolling_med"], color="#004A99", linewidth=1.8, label="20-lap rolling median")
