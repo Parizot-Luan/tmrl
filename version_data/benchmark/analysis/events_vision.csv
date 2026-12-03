@@ -1,0 +1,10 @@
+session,label
+20261124_022034,V2 start (crop+AMP)
+20261124_173325,Episodes 100s->12min
+20261125_081924,Binary triggers
+20261125_185742,Reward hardened
+20261126_171245,Time penalty -0.02
+20261127_135039,alpha -> 0.02
+20261129_005431,Aggr. reward test
+20261129_082345,Rollback -0.02/a=0.01
+20261129_105352,alpha 0.003 test

@@ -1,0 +1,37 @@
+# Analyse benchmark — Network (ii) Vision Without LiDAR (run `SAC_CNN_GRU_PROGRESS_v2`)
+
+Fichiers générés par `analyser_benchmark.py` (script d'analyse unifié de l'équipe),
+exécuté sur les données complètes de la branche `v2` :
+`episodes.csv` (6 767 épisodes train + 531 eval) et `steps.csv` fusionné
+(7 061 405 steps, SHA-256 `8d2b562e...`).
+
+## Reproduire l'analyse
+
+```bash
+# 1. Refusionner steps.csv à partir des parts (le script a besoin du fichier complet)
+cat ../steps_full/steps.csv.part* > steps.csv
+
+# 2. Lancer le script depuis le dossier benchmark
+python3 analyser_benchmark.py \
+    --run SAC_CNN_GRU_PROGRESS_v2 \
+    --tag vision \
+    --title "Network (ii): Vision Without LiDAR" \
+    --events analysis/events_vision.csv
+```
+
+## Contenu
+
+| Fichier | Description |
+|---|---|
+| `events_vision.csv` | Repères des changements importants (colonne `session`, `label`) ; tracés en lignes verticales + labels rotés sur `learning_curves` et `lap_times`. Éditable librement pour ajouter/renommer des jalons. |
+| `summary_vision.txt` | Résumé chiffré (pics de complétion, best laps, échecs, vitesse, convergence). |
+| `learning_curves_vision.*` | Courbes d'apprentissage (récompense, complétion, temps de tour) + repères d'événements. |
+| `lap_times_vision.*` | Temps de tour train/eval + histogramme + repères d'événements. |
+| `failure_analysis_vision.*` | Localisation des échecs (progrès au moment de l'échec). |
+| `record_telemetry_vision.*` | Télémétrie du meilleur tour eval (50,70 s — tour non confirmé, le record archivé reste 51,10 s en entraînement). |
+| `trajectory_convergence_vision.*` | Convergence spatiale (vitesse + direction, premiers tours vs politique convergée). |
+
+## Note sur le record
+
+- **51,10 s** : meilleur tour **d'entraînement confirmé** (épisode 14, session `20261130_110415`, 1022 steps, scale 1.10 / exponent 1.12) — record archivé.
+- **50,70 s** : meilleur tour **d'évaluation** observé (session `20261130_091355`, criblage sur 5 épisodes, configuration non confirmée) — conservé comme meilleur tour eval, mais non retenu comme record.
