@@ -16,7 +16,13 @@ python3 analyser_benchmark.py \
     --run SAC_CNN_GRU_PROGRESS_v2 \
     --tag vision \
     --title "Network (ii): Vision Without LiDAR" \
-    --events analysis/events_vision.csv
+    --events analysis/events_vision.csv \
+    --converge-before 20261129_005431
+
+Note : `--converge-before` place les tours "convergés" de la figure de
+convergence spatiale sur les 20 derniers tours finis AVANT le début de la
+session indiquée (ici 'Aggr. reward test', épisode 6033), au lieu des
+derniers tours d'eval qui incluent les sessions de test de fin.
 ```
 
 ## Contenu

@@ -444,7 +444,11 @@ def plot_failure_analysis(episodes, tag, title, out_dir):
     plt.close(fig)
 
 
-def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir):
+def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir, converge_before=None):
+    """converge_before : numero d'episode (int) AVANT lequel prendre les tours
+    "converges" (ex. 6033 = premier episode de la session 'Aggr. reward test'),
+    ou identifiant de session (str) : les tours converges sont les derniers tours
+    finis d'entrainement situes AVANT le debut de cette session."""
     if steps_df is None or len(steps_df) == 0:
         return
 
@@ -453,6 +457,27 @@ def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir):
     all_fin = eval_fin if len(eval_fin) > 0 else train_fin
     if len(all_fin) == 0:
         return
+
+    cutoff = None
+    cutoff_label = None
+    if converge_before is not None:
+        v = str(converge_before)
+        if v.isdigit():
+            cutoff = int(v)
+        else:
+            tr_all = episodes[episodes["phase"] == "train"].reset_index(drop=True)
+            rows = tr_all[tr_all["session"] == v]
+            if len(rows) == 0:
+                print(f"[Warn] --converge-before : session '{v}' absente des episodes train, ignore.")
+            else:
+                cutoff = int(rows.index[0]) + 1
+        if cutoff is not None:
+            pool = train_fin[train_fin.index + 1 < cutoff]
+            if len(pool) == 0:
+                print(f"[Warn] --converge-before : aucun tour fini avant l'episode {cutoff}, ignore.")
+                cutoff = None
+            else:
+                cutoff_label = f"before ep {cutoff}"
 
     # 1. Télémétrie du tour record
     best_ep = all_fin.loc[all_fin["lap_time_s"].idxmin()]
@@ -493,7 +518,10 @@ def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir):
     if len(train_fin) >= 10:
         k = min(20, max(5, len(train_fin) // 4))
         early_eps = train_fin.iloc[:k]
-        final_eps = eval_fin.iloc[-k:] if len(eval_fin) >= 5 else train_fin.iloc[-k:]
+        if cutoff is not None:
+            final_eps = pool.iloc[-k:]
+        else:
+            final_eps = eval_fin.iloc[-k:] if len(eval_fin) >= 5 else train_fin.iloc[-k:]
 
         def spatial_stats(ep_sub, n_bins=200):
             m = steps_df.merge(ep_sub[["phase", "session", "episode"]], on=["phase", "session", "episode"], how="inner").copy()
@@ -518,7 +546,10 @@ def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir):
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8.5, 5.6), sharex=True)
         ax1.plot(xe, sp_me, color="#E67E22", linewidth=1.3, label=f"Early completed laps (n={len(early_eps)})")
         ax1.fill_between(xe, sp_me - sp_se, sp_me + sp_se, color="#E67E22", alpha=0.22)
-        ax1.plot(xf, sp_mf, color="#004A99", linewidth=1.7, label=f"Converged policy (n={len(final_eps)})")
+        conv_label = f"Converged policy (n={len(final_eps)})"
+        if cutoff_label is not None:
+            conv_label = f"Converged policy (n={len(final_eps)}, {cutoff_label})"
+        ax1.plot(xf, sp_mf, color="#004A99", linewidth=1.7, label=conv_label)
         ax1.fill_between(xf, sp_mf - sp_sf, sp_mf + sp_sf, color="#004A99", alpha=0.25)
         ax1.set_ylabel("Speed (km/h)")
         ax1.set_title(f"{title}: Spatial Trajectory Convergence (Mean +/- 1 Std Dev)")
@@ -590,6 +621,7 @@ def main():
     parser.add_argument("--speed-already-kmh", action="store_true", help="Ne pas multiplier speed par 3.6")
     parser.add_argument("--events", default=None, help="CSV d'evenements (session,label) a marquer sur les courbes")
     parser.add_argument("--compare", nargs="+", help="Liste de 'chemin_episodes.csv:run_name:Label' à superposer")
+    parser.add_argument("--converge-before", default=None, help="Figure de convergence : numero d'episode (ex. 6033) ou session (ex. 20261129_005431) ; les tours 'converges' sont les derniers tours finis AVANT ce point, au lieu des derniers tours d'eval.")
     args = parser.parse_args()
 
     speed_scale = 1.0 if args.speed_already_kmh else 3.6
@@ -628,14 +660,33 @@ def main():
         tr_fin = episodes_df[(episodes_df["phase"] == "train") & (episodes_df["finished"] == 1)]
         ev_fin = episodes_df[(episodes_df["phase"] == "eval") & (episodes_df["finished"] == 1)]
         all_fin = ev_fin if len(ev_fin) > 0 else tr_fin
+
+        # cutoff pour la convergence spatiale (numero d'episode de train, base 1)
+        converge_cutoff = None
+        if args.converge_before:
+            tr_all = episodes_df[episodes_df["phase"] == "train"].reset_index(drop=True)
+            v = str(args.converge_before)
+            if v.isdigit():
+                converge_cutoff = int(v)
+            else:
+                rows = tr_all[tr_all["session"] == v]
+                if len(rows) > 0:
+                    converge_cutoff = int(rows.index[0]) + 1
+
         needed = set()
         if len(all_fin) > 0:
             b = all_fin.loc[all_fin["lap_time_s"].idxmin()]
             needed.add((b["phase"], b["session"], int(b["episode"])))
         if len(tr_fin) >= 10:
             k = min(20, max(5, len(tr_fin) // 4))
-            final_src = ev_fin if len(ev_fin) >= 5 else tr_fin
-            for sub in (tr_fin.iloc[:k], final_src.iloc[-k:]):
+            if converge_cutoff is not None:
+                tr_fin_r = tr_fin.reset_index(drop=True)
+                sub_final = tr_fin_r[tr_fin_r.index + 1 < converge_cutoff].iloc[-k:]
+                subs = (tr_fin_r.iloc[:k], sub_final)
+            else:
+                final_src = ev_fin if len(ev_fin) >= 5 else tr_fin
+                subs = (tr_fin.iloc[:k], final_src.iloc[-k:])
+            for sub in subs:
                 for _, row in sub.iterrows():
                     needed.add((row["phase"], row["session"], int(row["episode"])))
 
@@ -646,7 +697,8 @@ def main():
         plot_learning_curves(episodes_df, tag, title, args.out, events=events)
         plot_lap_times(episodes_df, tag, title, args.out, events=events)
         plot_failure_analysis(episodes_df, tag, title, args.out)
-        plot_trajectory_convergence(episodes_df, steps_df, tag, title, args.out)
+        plot_trajectory_convergence(episodes_df, steps_df, tag, title, args.out,
+                                    converge_before=args.converge_before)
 
     if len(runs_to_process) > 1:
         entries = [(ep_path, r, str(r)) for r in runs_to_process]
