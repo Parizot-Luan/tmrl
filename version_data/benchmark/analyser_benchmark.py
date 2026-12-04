@@ -523,42 +523,59 @@ def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir, converg
         else:
             final_eps = eval_fin.iloc[-k:] if len(eval_fin) >= 5 else train_fin.iloc[-k:]
 
+        # exclut les tours avec collision (rattrapages = profils atypiques)
+        # si l'echantillon reste suffisant
+        if "collisions" in train_fin.columns:
+            for name in ("early_eps", "final_eps"):
+                sub = locals()[name]
+                clean = sub[sub["collisions"] == 0]
+                if len(clean) >= 5:
+                    locals()[name] = clean
+
         def spatial_stats(ep_sub, n_bins=200):
+            """Stats robustes par tranche de piste : MEDIANE + intervalle interquartile
+            (25-75 %) + lissage median sur 5 tranches pour l'affichage. La moyenne ±
+            1 ecart-type etait dominee par quelques tours atypiques (rattrapages,
+            tours lents), ce qui rendait la courbe 'convergee' bruitee."""
             m = steps_df.merge(ep_sub[["phase", "session", "episode"]], on=["phase", "session", "episode"], how="inner").copy()
             bins = np.linspace(0.0, 1.0, n_bins + 1)
             centers = 0.5 * (bins[:-1] + bins[1:]) * 100.0
             m["bin"] = np.digitize(m["progress"], bins) - 1
             m = m[(m["bin"] >= 0) & (m["bin"] < n_bins)]
             g = m.groupby("bin")
-            return (
-                centers,
-                g["speed_kmh"].mean().reindex(range(n_bins)).interpolate().values,
-                g["speed_kmh"].std().reindex(range(n_bins)).fillna(0.0).values,
-                g["steer"].mean().reindex(range(n_bins)).interpolate().values,
-                g["steer"].std().reindex(range(n_bins)).fillna(0.0).values,
-            )
 
-        xe, sp_me, sp_se, st_me, st_se = spatial_stats(early_eps)
-        xf, sp_mf, sp_sf, st_mf, st_sf = spatial_stats(final_eps)
+            def robust(col):
+                med = g[col].median().reindex(range(n_bins)).interpolate(limit=8).ffill().bfill()
+                q1 = g[col].quantile(0.25).reindex(range(n_bins)).interpolate(limit=8).ffill().bfill()
+                q3 = g[col].quantile(0.75).reindex(range(n_bins)).interpolate(limit=8).ffill().bfill()
+                smooth = lambda s: s.rolling(5, center=True, min_periods=1).median().values
+                return smooth(med), smooth(q1), smooth(q3)
 
-        print(f"Convergence spatiale ({tag}) | Std vitesse : {np.nanmean(sp_se):.2f} -> {np.nanmean(sp_sf):.2f} km/h | Std volant : {np.nanmean(st_se):.3f} -> {np.nanmean(st_sf):.3f}")
+            sp_m, sp_lo, sp_hi = robust("speed_kmh")
+            st_m, st_lo, st_hi = robust("steer")
+            return centers, sp_m, sp_lo, sp_hi, st_m, st_lo, st_hi
+
+        xe, sp_me, sp_mlo, sp_mhi, st_me, st_mlo, st_mhi = spatial_stats(early_eps)
+        xf, sp_mf, sp_flo, sp_fhi, st_mf, st_flo, st_fhi = spatial_stats(final_eps)
+
+        print(f"Convergence spatiale ({tag}) | Median vitesse : {np.nanmean(sp_me):.2f} -> {np.nanmean(sp_mf):.2f} km/h | Median volant IQR : {np.nanmean(st_mhi - st_mlo):.3f} -> {np.nanmean(st_fhi - st_flo):.3f}")
 
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8.5, 5.6), sharex=True)
         ax1.plot(xe, sp_me, color="#E67E22", linewidth=1.3, label=f"Early completed laps (n={len(early_eps)})")
-        ax1.fill_between(xe, sp_me - sp_se, sp_me + sp_se, color="#E67E22", alpha=0.22)
+        ax1.fill_between(xe, sp_mlo, sp_mhi, color="#E67E22", alpha=0.22)
         conv_label = f"Converged policy (n={len(final_eps)})"
         if cutoff_label is not None:
             conv_label = f"Converged policy (n={len(final_eps)}, {cutoff_label})"
         ax1.plot(xf, sp_mf, color="#004A99", linewidth=1.7, label=conv_label)
-        ax1.fill_between(xf, sp_mf - sp_sf, sp_mf + sp_sf, color="#004A99", alpha=0.25)
+        ax1.fill_between(xf, sp_flo, sp_fhi, color="#004A99", alpha=0.25)
         ax1.set_ylabel("Speed (km/h)")
-        ax1.set_title(f"{title}: Spatial Trajectory Convergence (Mean +/- 1 Std Dev)")
+        ax1.set_title(f"{title}: Spatial Trajectory Convergence (Median, 25-75% Band)")
         ax1.legend(loc="lower right", frameon=True)
 
         ax2.plot(xe, st_me, color="#E67E22", linewidth=1.2, alpha=0.85, label="Early steering profile")
-        ax2.fill_between(xe, st_me - st_se, st_me + st_se, color="#E67E22", alpha=0.20)
+        ax2.fill_between(xe, st_mlo, st_mhi, color="#E67E22", alpha=0.20)
         ax2.plot(xf, st_mf, color="#2E8B57", linewidth=1.6, label="Converged steering profile")
-        ax2.fill_between(xf, st_mf - st_sf, st_mf + st_sf, color="#2E8B57", alpha=0.25)
+        ax2.fill_between(xf, st_flo, st_fhi, color="#2E8B57", alpha=0.25)
         ax2.axhline(0.0, color="gray", linewidth=0.8, linestyle=":")
         ax2.set_ylabel("Steering [-1, 1]")
         ax2.set_xlabel("Track Progress (%)")
