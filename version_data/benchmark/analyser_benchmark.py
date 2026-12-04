@@ -524,7 +524,9 @@ def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir, converg
             final_eps = eval_fin.iloc[-k:] if len(eval_fin) >= 5 else train_fin.iloc[-k:]
 
         # exclut les tours avec collision (rattrapages = profils atypiques)
-        # si l'echantillon reste suffisant
+        # si l'echantillon reste suffisant ; les compteurs affiches dans la
+        # legende restent ceux selectionnes AVANT filtrage (n selectionne)
+        n_early_disp, n_final_disp = len(early_eps), len(final_eps)
         if "collisions" in train_fin.columns:
             for name in ("early_eps", "final_eps"):
                 sub = locals()[name]
@@ -561,11 +563,11 @@ def plot_trajectory_convergence(episodes, steps_df, tag, title, out_dir, converg
         print(f"Convergence spatiale ({tag}) | Median vitesse : {np.nanmean(sp_me):.2f} -> {np.nanmean(sp_mf):.2f} km/h | Median volant IQR : {np.nanmean(st_mhi - st_mlo):.3f} -> {np.nanmean(st_fhi - st_flo):.3f}")
 
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8.5, 5.6), sharex=True)
-        ax1.plot(xe, sp_me, color="#E67E22", linewidth=1.3, label=f"Early completed laps (n={len(early_eps)})")
+        ax1.plot(xe, sp_me, color="#E67E22", linewidth=1.3, label=f"Early completed laps (n={n_early_disp})")
         ax1.fill_between(xe, sp_mlo, sp_mhi, color="#E67E22", alpha=0.22)
-        conv_label = f"Converged policy (n={len(final_eps)})"
+        conv_label = f"Converged policy (n={n_final_disp})"
         if cutoff_label is not None:
-            conv_label = f"Converged policy (n={len(final_eps)}, {cutoff_label})"
+            conv_label = f"Converged policy (n={n_final_disp}, {cutoff_label})"
         ax1.plot(xf, sp_mf, color="#004A99", linewidth=1.7, label=conv_label)
         ax1.fill_between(xf, sp_flo, sp_fhi, color="#004A99", alpha=0.25)
         ax1.set_ylabel("Speed (km/h)")
