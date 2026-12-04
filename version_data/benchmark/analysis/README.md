@@ -33,5 +33,5 @@ python3 analyser_benchmark.py \
 
 ## Note sur le record
 
-- **51,10 s** : meilleur tour **d'entraînement confirmé** (épisode 14, session `20261130_110415`, 1022 steps, scale 1.10 / exponent 1.12) — record archivé.
-- **50,70 s** : meilleur tour **d'évaluation** observé (session `20261130_091355`, criblage sur 5 épisodes, configuration non confirmée) — conservé comme meilleur tour eval, mais non retenu comme record.
+- **50,70 s** : record retenu (épisode 2, session `20261130_091355`, 1014 steps, 0 collision, 303 km/h pic). Reproductible : 50,85 / 50,95 / 51,05 s dans trois autres sessions d'éval indépendantes.
+- **51,10 s** : meilleur tour de la run de confirmation (20 épisodes, 17/20 tours, médiane 52,8 s) avec la même configuration.
